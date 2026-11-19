@@ -523,8 +523,17 @@ func (c *Controller) interruptMigration(migration *virtv1.VirtualMachineInstance
 	if vmi == nil || !backendstorage.IsBackendStorageNeeded(vmi) {
 		return c.failMigration(migration)
 	}
+	if !vmi.IsRunning() || migration.IsDecentralized() {
+		return backendstorage.RecoverFromBrokenMigration(c.clientset, migration, c.pvcStore, vmi, c.templateService.GetLauncherImage())
+	}
 
-	return backendstorage.RecoverFromBrokenMigration(c.clientset, migration, c.pvcStore, vmi, c.templateService.GetLauncherImage())
+	// The source virt-launcher still uses the backend-storage PVC, the VMI tells how the migration went instead
+	state := vmi.Status.MigrationState
+	started := state != nil && state.MigrationUID == migration.UID && state.StartTimestamp != nil
+	if !started || state.Failed && state.TargetNodeDomainReadyTimestamp == nil {
+		return c.failMigration(migration)
+	}
+	return fmt.Errorf("waiting for VMI %s/%s to report the result of migration %s", vmi.Namespace, vmi.Name, migration.Name)
 }
 
 func (c *Controller) updateStatus(migration *virtv1.VirtualMachineInstanceMigration, vmi *virtv1.VirtualMachineInstance, pods []*k8sv1.Pod, syncError error) error {
